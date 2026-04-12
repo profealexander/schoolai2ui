@@ -46,9 +46,22 @@
 				gradesApi.students(grade.id),
 				api.get<Homework[]>(`/homework?grade_id=${grade.id}&is_open=true`),
 			]);
+			// Inicializar todas las celdas como null (sin marcar)
 			for (const s of students)
 				for (const h of homeworks)
 					cells[`${s.id}:${h.id}`] = null;
+
+			// Cargar submissions existentes para pre-poblar la tabla
+			const subFetches = homeworks.map(h =>
+				api.get<{student_id:number, status:string}[]>(`/homework/${h.id}/submissions`)
+					.then(rows => rows.forEach(r => {
+						const key = `${r.student_id}:${h.id}`;
+						if (r.status === 'delivered') cells[key] = true;
+						else if (r.status === 'missing') cells[key] = false;
+					}))
+					.catch(() => {}) // ignorar si falla individual
+			);
+			await Promise.all(subFetches);
 		} catch (e: any) { error = e.message; }
 		finally { loadingData = false; }
 	}
@@ -66,14 +79,14 @@
 		savedOk = false;
 		try {
 			const requests = homeworks.map(hw => {
-				const nonCompleters = students
-					.filter(s => cells[`${s.id}:${hw.id}`] === false)
-					.map(s => s.id);
-				if (nonCompleters.length === 0) return Promise.resolve();
-				return api.post(`/homework/${hw.id}/report`, {
-					student_ids: nonCompleters,
-					status: 'missing',
-				});
+				const records = students
+					.filter(s => cells[`${s.id}:${hw.id}`] !== null)
+					.map(s => ({
+						student_id: s.id,
+						status: cells[`${s.id}:${hw.id}`] === true ? 'delivered' : 'missing',
+					}));
+				if (records.length === 0) return Promise.resolve();
+				return api.post(`/homework/${hw.id}/report`, records);
 			});
 			await Promise.all(requests);
 			savedOk = true;
